@@ -519,10 +519,15 @@ document.addEventListener("DOMContentLoaded", function() {
   // rewrites the three characters that can escape this context as JavaScript
   // unicode escapes: `<` (no `<` reaches the HTML parser, so nothing can close
   // the script element), the backtick (cannot end the template literal), and
-  // `${` (cannot start an interpolation). The template literal turns each
-  // escape back into the original character before JSON.parse runs, so the
-  // parsed value is unchanged. A backslash pair already in the JSON is
-  // consumed as a pair, so it cannot merge with an escape we insert.
+  // `${` (cannot start an interpolation). Each literal is a String.raw
+  // literal, so JavaScript keeps every backslash and passes the text to
+  // JSON.parse byte for byte. JSON.parse then decodes each inserted escape
+  // back into the original character, so the parsed value is unchanged. The
+  // inserted escapes are valid JSON because the three characters can occur
+  // only inside JSON strings. Never drop String.raw: a plain template literal
+  // decodes the JSON escapes first, so one double quote in an event title
+  // breaks the whole calendar. A backslash pair already in the JSON stays a
+  // pair, so it cannot merge with an escape we insert.
   // An empty slot and a truncated payload both make JSON.parse throw
   // "Unexpected end of JSON input", so the emptiness is read from the rendered
   // text instead of guessed from the message.
@@ -539,18 +544,18 @@ document.addEventListener("DOMContentLoaded", function() {
   // every failed poll report "data truncated" and tell the reader to cut
   // daysAhead. It is kept separately so trmnlp still sees it.
   var calErr = null, calRawType = '', calFallbackErr = null;
-  var calLiteral = `{{ IDX_0 | json | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`;
+  var calLiteral = String.raw`{{ IDX_0 | json | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`;
   try {
     var calParsed = JSON.parse(sanitizeJson(calLiteral));
     calRawType = typeof calParsed;
     calRaw = deepParse(calParsed);
   } catch(e) { calRaw = null; if (!isBlankLiteral(calLiteral)) calErr = e.message; }
-  if (!hasCalData(calRaw)) { try { calRaw = deepParse(parseLiquid(`{{ trmnl.plugin_settings.custom_fields_values.IDX_0 | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`)); calErr = null; calFallbackErr = null; } catch(e) { calFallbackErr = e.message; } }
+  if (!hasCalData(calRaw)) { try { calRaw = deepParse(parseLiquid(String.raw`{{ trmnl.plugin_settings.custom_fields_values.IDX_0 | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`)); calErr = null; calFallbackErr = null; } catch(e) { calFallbackErr = e.message; } }
   // Weather: try IDX_1 (production + trmnlp polling), then custom_fields
   var wxErr = null, wxRawType = '', wxFallbackErr = null;
-  var wxLiteral = `{{ IDX_1 | json | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`;
+  var wxLiteral = String.raw`{{ IDX_1 | json | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`;
   try { var wxParsed = JSON.parse(sanitizeJson(wxLiteral)); wxRawType = typeof wxParsed; weatherRaw = deepParseWeather(wxParsed); } catch(e) { weatherRaw = null; if (!isBlankLiteral(wxLiteral)) wxErr = e.message; }
-  if (!weatherRaw || !weatherRaw.daily) { try { weatherRaw = deepParseWeather(parseLiquid(`{{ trmnl.plugin_settings.custom_fields_values.IDX_1 | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`)); wxErr = null; wxFallbackErr = null; } catch(e) { wxFallbackErr = e.message; } }
+  if (!weatherRaw || !weatherRaw.daily) { try { weatherRaw = deepParseWeather(parseLiquid(String.raw`{{ trmnl.plugin_settings.custom_fields_values.IDX_1 | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`)); wxErr = null; wxFallbackErr = null; } catch(e) { wxFallbackErr = e.message; } }
 
   // === DIAGNOSTICS: collect issues for on-screen overlay ===
   function truncate(s, n) { return s.length > n ? s.substring(0, n) + '...' : s; }
@@ -720,8 +725,8 @@ document.addEventListener("DOMContentLoaded", function() {
   var uvMax = (daily.uv_index_max && daily.uv_index_max[0] != null) ? Math.round(daily.uv_index_max[0]) : null;
   var aqi = null;
   // Same script-breakout guard as the IDX_0/IDX_1 injections above.
-  try { var aqRaw = JSON.parse(sanitizeJson(`{{ IDX_2 | json | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`)); if(aqRaw && aqRaw.current) aqi = Math.round(aqRaw.current.european_aqi); } catch(e) {}
-  if (aqi===null) { try { var aqRaw2 = parseLiquid(`{{ trmnl.plugin_settings.custom_fields_values.IDX_2 | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`); if(aqRaw2 && aqRaw2.current) aqi = Math.round(aqRaw2.current.european_aqi); } catch(e) {} }
+  try { var aqRaw = JSON.parse(sanitizeJson(String.raw`{{ IDX_2 | json | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`)); if(aqRaw && aqRaw.current) aqi = Math.round(aqRaw.current.european_aqi); } catch(e) {}
+  if (aqi===null) { try { var aqRaw2 = parseLiquid(String.raw`{{ trmnl.plugin_settings.custom_fields_values.IDX_2 | replace: '<', '\u003c' | replace: '`', '\u0060' | replace: '${', '\u0024{' }}`); if(aqRaw2 && aqRaw2.current) aqi = Math.round(aqRaw2.current.european_aqi); } catch(e) {} }
 
   // If no weather dates, derive from calendar events
   if (dates.length === 0 && todayStr) {
