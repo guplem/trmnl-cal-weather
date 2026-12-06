@@ -41,6 +41,15 @@ const GENERATED = readFileSync(join(ROOT, 'src', 'full.liquid'), 'utf8');
 
 const injections = TEMPLATE.match(/\{\{[^}]*IDX_[0-9][^}]*\}\}/g) || [];
 
+// The JavaScript text that opens the literal around each injection point, read
+// out of the template: the backtick plus any tag (such as String.raw) before it.
+function literalOpenerOf(injection) {
+  const before = TEMPLATE.slice(0, TEMPLATE.indexOf(injection));
+  const match = before.match(/(String\.raw)?`$/);
+  if (!match) throw new Error('injection point is not inside a template literal: ' + injection.slice(0, 44));
+  return match[0];
+}
+
 // Inside a <script> element the HTML parser ends the element at the first
 // script end tag, whatever the JavaScript context. A JS comment or a string
 // literal does not protect it. Writing the sequence in a comment that explains
@@ -75,12 +84,18 @@ describe('every IDX injection point carries the escape chain', () => {
     test('replaces exactly the dangerous characters, in order, in ' + injection.slice(0, 44) + '...', () => {
       expect(replacementsIn(injection)).toEqual(EXPECTED_CHAIN);
     });
+
+    // A plain template literal decodes the JSON escapes (a quote, a backslash)
+    // before JSON.parse runs, so one quote in an event title broke the calendar.
+    test('sits inside String.raw so the JSON reaches the parser unchanged, in ' + injection.slice(0, 44) + '...', () => {
+      expect(literalOpenerOf(injection)).toBe('String.raw' + BACKTICK);
+    });
   }
 });
 
-// Reproduces what the device does, using the template's own replacements: Liquid
-// renders the escaped text, the browser parses the HTML, then the JavaScript
-// template literal and the parser read it back.
+// Reproduces what the device does, using the template's own replacements and
+// its own literal opener: Liquid renders the escaped text, the browser parses
+// the HTML, then the JavaScript template literal and the parser read it back.
 function renderThroughLiquid(injection, value) {
   let rendered = JSON.stringify(value);
   for (const [from, to] of replacementsIn(injection)) {
@@ -90,8 +105,10 @@ function renderThroughLiquid(injection, value) {
 }
 
 function readBackInBrowser(injection, rendered) {
-  // eval is the only way to apply real template-literal escape processing.
-  const afterTemplateLiteral = eval(BACKTICK + rendered + BACKTICK);
+  // eval is the only way to apply real template-literal escape processing. A
+  // plain literal decodes the JSON escapes before JSON.parse sees them, so
+  // the opener must come from the template, not from this test.
+  const afterTemplateLiteral = eval(literalOpenerOf(injection) + rendered + BACKTICK);
   // The three production points run the value through Liquid's `json` filter;
   // the three trmnlp fallbacks do not and are read back with parseLiquid.
   return injection.includes('| json')
@@ -111,6 +128,15 @@ describe('the escape chain is safe and lossless at every injection point', () =>
     ['a tab in a description', { note: 'a\tb' }],
     ['accented text', { note: 'Reunio a les 9 - cafe' }],
     ['an empty array', []],
+    // A double quote or a backslash in an event title once broke the whole
+    // calendar: a plain template literal turned the JSON escapes into bare
+    // characters, so JSON.parse failed.
+    ['a double quote in an event title', { data: { events: [{ summary: 'Team "Galtea 10K"' }] } }],
+    ['a backslash in an event title', { data: { events: [{ summary: 'C:' + BACKSLASH + 'temp' }] } }],
+    ['a double quote and a backslash in an event title', { data: { events: [{ summary: 'Event ("OnSite: ' + BACKSLASH + 'n")' }] } }],
+    ['a backslash before a <', { note: BACKSLASH + '<b>' }],
+    ['a backslash before a backtick', { note: BACKSLASH + BACKTICK }],
+    ['a literal unicode escape in text', { note: BACKSLASH + 'u003c' }],
   ];
 
   for (let i = 0; i < injections.length; i++) {
@@ -124,13 +150,6 @@ describe('the escape chain is safe and lossless at every injection point', () =>
         expect(readBackInBrowser(injection, renderThroughLiquid(injection, value))).toEqual(value);
       });
     }
-
-    // A backslash directly before a `<` is a known defect: the template literal
-    // eats it, so the value is corrupted. Pin the part that matters here, which
-    // is that it is still not a breakout. The corruption has its own issue.
-    test('point ' + i + ' stays safe when a backslash precedes a <', () => {
-      expect(renderThroughLiquid(injection, { note: BACKSLASH + '<b>' })).not.toContain('<');
-    });
   }
 
   // Without the chain the breakout is real; this proves the tests above are not
